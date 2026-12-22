@@ -1,4 +1,4 @@
-import{r as e}from"./index-DHOI0f0V.js";var t=`
+import{r as e}from"./index-By2iTbpN.js";var t=`
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (series TEXT NOT NULL, fy TEXT NOT NULL, next INTEGER NOT NULL, last_date TEXT, PRIMARY KEY (series, fy));
 CREATE TABLE IF NOT EXISTS saved_keys (key TEXT PRIMARY KEY, hash TEXT NOT NULL, record_id INTEGER NOT NULL);
