@@ -1,1 +1,1 @@
-{ "name": "Dhanalakshmi Bricks billing", "short_name": "DLB Billing", "start_url": "/", "display": "standalone", "background_color": "#F6F7FC", "theme_color": "#F6F7FC", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+{ "name": "Dhanalakshmi Bricks billing", "short_name": "DLB Billing", "start_url": "/", "display": "standalone", "background_color": "#FCFBF9", "theme_color": "#FCFBF9", "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }] }
