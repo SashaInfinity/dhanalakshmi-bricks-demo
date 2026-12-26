@@ -1,1 +1,0 @@
-function e(e,t){let n=e=>e.reduce((e,t)=>e+t.amount,0),r=e.filter(e=>e.receivedOn===t&&e.status===`cleared`&&e.mode!==`opening`),i=n(e.flatMap(e=>e.refunds).filter(e=>e.refundedOn===t));return{net:n(r)-i,refunded:i,count:r.length}}export{e as t};
