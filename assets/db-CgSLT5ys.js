@@ -1,4 +1,4 @@
-import{n as e}from"./books-B0YfI3Xd.js";var t=`
+import{n as e}from"./books-3zN2pFlx.js";var t=`
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (series TEXT NOT NULL, fy TEXT NOT NULL, next INTEGER NOT NULL, last_date TEXT, PRIMARY KEY (series, fy));
 CREATE TABLE IF NOT EXISTS saved_keys (key TEXT PRIMARY KEY, hash TEXT NOT NULL, record_id INTEGER NOT NULL);
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS customers (
   gstin TEXT NOT NULL DEFAULT '', credit_days INTEGER NOT NULL DEFAULT 0, consent_at TEXT, consent_note TEXT NOT NULL DEFAULT '',
   do_not_message INTEGER NOT NULL DEFAULT 0, last_inbound_at TEXT, active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS products (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, size TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1);
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, size TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 1, load_size INTEGER);
 CREATE TABLE IF NOT EXISTS product_prices (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), rate INTEGER NOT NULL CHECK (rate > 0), effective_from TEXT NOT NULL, UNIQUE (product_id, effective_from));
 CREATE TABLE IF NOT EXISTS product_gst (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), hsn TEXT NOT NULL, gst_bp INTEGER NOT NULL CHECK (gst_bp BETWEEN 0 AND 2800), effective_from TEXT NOT NULL, UNIQUE (product_id, effective_from));
 
@@ -42,23 +42,25 @@ CREATE TABLE IF NOT EXISTS estimates (
   snapshot TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE (number, revision));
 
 CREATE TABLE IF NOT EXISTS invoices (
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'tax' CHECK (kind IN ('tax','opening')), number TEXT UNIQUE,
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'tax' CHECK (kind IN ('tax','supply','opening')), number TEXT UNIQUE,
   order_id INTEGER REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES customers(id),
   status TEXT NOT NULL CHECK (status IN ('draft','issued','cancelled')), invoice_date TEXT, due_date TEXT, seller TEXT, buyer TEXT,
   inter_state INTEGER NOT NULL DEFAULT 0, goods INTEGER NOT NULL DEFAULT 0, delivery INTEGER NOT NULL DEFAULT 0, taxable INTEGER NOT NULL DEFAULT 0,
   cgst INTEGER NOT NULL DEFAULT 0, sgst INTEGER NOT NULL DEFAULT 0, igst INTEGER NOT NULL DEFAULT 0, round_off INTEGER NOT NULL DEFAULT 0,
   total INTEGER NOT NULL DEFAULT 0, groups TEXT, terms TEXT NOT NULL DEFAULT '', issued_at TEXT, issued_by TEXT, cancelled_at TEXT, cancel_reason TEXT,
-  version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, buyer_gstin TEXT,
+  sale_mode TEXT CHECK (sale_mode IN ('cash','upi','card','bank','credit','partial')), sale_paid INTEGER NOT NULL DEFAULT 0, statement TEXT,
   CHECK (number IS NULL OR kind = 'opening' OR length(number) <= 16));
 CREATE INDEX IF NOT EXISTS invoices_customer ON invoices(customer_id);
 CREATE TABLE IF NOT EXISTS invoice_lines (
   id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices(id), order_line_id INTEGER REFERENCES order_lines(id),
   product_id INTEGER REFERENCES products(id), description TEXT NOT NULL, hsn TEXT NOT NULL DEFAULT '', gst_bp INTEGER NOT NULL DEFAULT 0,
-  qty INTEGER NOT NULL, rate INTEGER NOT NULL, amount INTEGER NOT NULL);
+  qty INTEGER NOT NULL, rate INTEGER NOT NULL, amount INTEGER NOT NULL, load_size INTEGER);
 CREATE TRIGGER IF NOT EXISTS invoice_locked BEFORE UPDATE ON invoices WHEN OLD.status <> 'draft' AND (
   NEW.number IS NOT OLD.number OR NEW.total <> OLD.total OR NEW.taxable <> OLD.taxable OR NEW.cgst <> OLD.cgst OR NEW.sgst <> OLD.sgst OR
   NEW.igst <> OLD.igst OR NEW.round_off <> OLD.round_off OR NEW.delivery <> OLD.delivery OR NEW.goods <> OLD.goods OR NEW.invoice_date IS NOT OLD.invoice_date OR
   NEW.due_date IS NOT OLD.due_date OR NEW.seller IS NOT OLD.seller OR NEW.buyer IS NOT OLD.buyer OR NEW.customer_id <> OLD.customer_id OR
+  NEW.kind <> OLD.kind OR NEW.sale_mode IS NOT OLD.sale_mode OR NEW.sale_paid <> OLD.sale_paid OR NEW.statement IS NOT OLD.statement OR NEW.buyer_gstin IS NOT OLD.buyer_gstin OR
   NEW.status = 'draft' OR (OLD.status = 'cancelled' AND NEW.status <> 'cancelled'))
 BEGIN SELECT RAISE(ABORT, 'An issued invoice cannot be changed'); END;
 CREATE TRIGGER IF NOT EXISTS invoice_kept BEFORE DELETE ON invoices WHEN OLD.status <> 'draft'
@@ -82,7 +84,7 @@ CREATE TRIGGER IF NOT EXISTS credit_kept BEFORE DELETE ON credit_notes BEGIN SEL
 
 CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), order_id INTEGER REFERENCES orders(id),
-  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','bank','cheque','razorpay','opening')), amount INTEGER NOT NULL CHECK (amount > 0), received_on TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','card','bank','cheque','razorpay','opening')), amount INTEGER NOT NULL CHECK (amount > 0), received_on TEXT NOT NULL,
   reference TEXT NOT NULL DEFAULT '', ref_key TEXT UNIQUE, status TEXT NOT NULL CHECK (status IN ('cleared','pending','bounced','reversed')),
   note TEXT NOT NULL DEFAULT '', flag TEXT, reverse_reason TEXT, client_key TEXT UNIQUE, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, created_by TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS allocations (
@@ -114,6 +116,13 @@ CREATE TABLE IF NOT EXISTS messages (
   order_id INTEGER REFERENCES orders(id), invoice_id INTEGER REFERENCES invoices(id), trip_id INTEGER REFERENCES trips(id), blanks TEXT NOT NULL, free_text TEXT,
   facts TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('draft','approved','sending','sent','delivered','read','failed','unknown','opened','simulated','discarded')),
   approved_by TEXT, approved_at TEXT, provider_id TEXT UNIQUE, error TEXT, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, created_by TEXT NOT NULL, sent_at TEXT);
+CREATE TABLE IF NOT EXISTS outbox (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, invoice_id INTEGER NOT NULL REFERENCES invoices(id), message_id INTEGER REFERENCES messages(id),
+  status TEXT NOT NULL CHECK (status IN ('waiting','working','done','stopped','check')), attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', allowed_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_events (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id), at TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS message_events_message ON message_events(message_id);
+CREATE TRIGGER IF NOT EXISTS message_event_locked BEFORE UPDATE ON message_events BEGIN SELECT RAISE(ABORT, 'The delivery record cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS message_event_kept BEFORE DELETE ON message_events BEGIN SELECT RAISE(ABORT, 'The delivery record cannot be changed'); END;
 CREATE TABLE IF NOT EXISTS wa_statuses (provider_id TEXT PRIMARY KEY, status TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS payment_links (
   id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices(id), provider_id TEXT UNIQUE, reference TEXT UNIQUE, url TEXT, amount INTEGER NOT NULL, paid INTEGER NOT NULL DEFAULT 0,
@@ -140,4 +149,4 @@ SELECT l.id, l.order_id,
     FROM trip_lines t JOIN trips tr ON tr.id = t.trip_id WHERE t.order_line_id = l.id AND tr.status IN ('delivered','returned')) delivered
 FROM order_lines l;
 CREATE TABLE IF NOT EXISTS connector_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, connector TEXT NOT NULL, ok INTEGER NOT NULL, detail TEXT NOT NULL);
-`;function n(n){let r=new e(n);return r.pragma(`journal_mode = WAL`),r.pragma(`synchronous = FULL`),r.pragma(`foreign_keys = ON`),r.pragma(`busy_timeout = 5000`),r.exec(t),r}export{n as openDb};
+`,n=1,r=e=>new Set(e.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map(e=>e.name)),i=(e,t)=>e.pragma(`table_info(${t})`).map(e=>e.name);function a(e){e.pragma(`foreign_keys = OFF`);try{e.transaction(()=>{for(let t of e.prepare(`SELECT type, name FROM sqlite_master WHERE type IN ('view','trigger')`).all())e.exec(`DROP ${t.type} "${t.name}"`);for(let n of[`invoices`,`payments`]){let r=RegExp(`CREATE TABLE IF NOT EXISTS ${n} \\([\\s\\S]*?\\);\\n`).exec(t)[0],a=i(e,n).join(`,`),o=Number(e.prepare(`SELECT COUNT(*) FROM ${n}`).pluck().get());if(e.exec(r.replace(`IF NOT EXISTS ${n} `,`${n}_new `)),e.exec(`INSERT INTO ${n}_new (${a}) SELECT ${a} FROM ${n}`),Number(e.prepare(`SELECT COUNT(*) FROM ${n}_new`).pluck().get())!==o)throw Error(`Upgrade stopped: not every row of ${n} was copied.`);e.exec(`DROP TABLE ${n}; ALTER TABLE ${n}_new RENAME TO ${n}`)}for(let t of[`products`,`invoice_lines`])i(e,t).includes(`load_size`)||e.exec(`ALTER TABLE ${t} ADD COLUMN load_size INTEGER`);if(e.exec(t),e.pragma(`foreign_key_check`).length)throw Error(`Upgrade stopped: some records no longer match. Nothing was changed.`);e.pragma(`user_version = 1`)}).immediate()}finally{e.pragma(`foreign_keys = ON`)}}function o(n,i){let o=new e(n);o.pragma(`journal_mode = WAL`),o.pragma(`synchronous = FULL`),o.pragma(`foreign_keys = ON`),o.pragma(`busy_timeout = 5000`);let s=Number(o.pragma(`user_version`,{simple:!0})??0),c=r(o).has(`invoices`);if(s>1)throw o.close(),Error(`These books were saved by a newer version of the app. Update the app before opening them.`);return c&&s<1?(i?.(o),a(o)):o.transaction(()=>{o.exec(t),c||o.pragma(`user_version = 1`)}).immediate(),o}export{n as VERSION,o as openDb};
